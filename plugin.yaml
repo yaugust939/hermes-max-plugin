@@ -1,0 +1,45 @@
+name: max-platform
+label: MAX Messenger
+kind: platform
+version: 1.0.0
+description: >
+  MAX Messenger (max.ru) gateway adapter for Hermes Agent.
+  Connects to MAX via Bot API — long-polling for inbound messages,
+  REST API for outbound delivery. Supports text, images, video,
+  audio, files, pairing flow, and group chats.
+  Zero pip dependencies (uses aiohttp, already bundled in Hermes).
+author: AI Artel OS
+requires_env:
+  - name: MAX_BOT_TOKEN
+    description: "MAX bot token from MasterBot (/newbot)"
+    prompt: "MAX bot token"
+    password: true
+  - name: MAX_OWNER_ID
+    description: "Owner's MAX user_id for admin commands"
+    prompt: "Owner MAX user_id"
+    password: false
+optional_env:
+  - name: MAX_BOT_ID
+    description: "MAX bot ID (e.g. idXXXXXXXX_bot)"
+    prompt: "MAX bot ID (optional)"
+    password: false
+  - name: MAX_DM_POLICY
+    description: "DM access policy: allowlist, open, or pairing"
+    prompt: "DM policy (allowlist/open/pairing)"
+    password: false
+  - name: MAX_GROUP_POLICY
+    description: "Group chat access policy (open by default)"
+    prompt: "Group policy (open)"
+    password: false
+  - name: MAX_ALLOW_ALL
+    description: "Allow all users to message the bot (overrides DM policy)"
+    prompt: "Allow all users? (true/false)"
+    password: false
+  - name: QWEN_IMAGE_API_KEY
+    description: "DashScope API key for qwen-image generation (overrides image_generate tool)"
+    prompt: "qwen-image API key (optional)"
+    password: true
+  - name: QWEN_IMAGE_BASE_URL
+    description: "DashScope MaaS base URL for qwen-image, e.g. https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    prompt: "qwen-image base URL (optional)"
+    password: false
