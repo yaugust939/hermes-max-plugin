@@ -1,0 +1,63 @@
+# Example Hermes config.yaml for the MAX Messenger plugin
+# Copy to your Hermes config and fill in real values.
+
+# ── MAX Messenger platform ───────────────────────────────────────────────
+platforms:
+  max:
+    enabled: true
+    extra:
+      token: "YOUR_BOT_TOKEN"            # from MasterBot /newbot
+      bot_id: "idXXXXXXXX_bot"
+      owner_id: "YOUR_MAX_USER_ID"
+      dm_policy: "allowlist"             # allowlist | open | pairing
+      allow_from: ["YOUR_MAX_USER_ID"]
+      group_policy: "open"
+      # verify_ssl: false                # only if your MAX cert chain isn't trusted
+  telegram:
+    enabled: false
+
+# ── Model provider (choose ONE via model.provider) ──────────────────────
+# Pick whichever provider you have a key for: openai / anthropic / deepseek / qwen_maas
+
+model:
+  default: qwen3.8-max
+  provider: qwen_maas
+
+providers:
+  # OpenAI (also covers many OpenAI-compatible endpoints)
+  openai:
+    api_key: "sk-OPENAI_KEY"
+    base_url: "https://api.openai.com/v1"          # or a compatible gateway
+    models:
+      gpt-4o: {}
+
+  # Anthropic
+  anthropic:
+    api_key: "sk-ant-ANTHROPIC_KEY"
+    models:
+      claude-sonnet-4-5: {}
+
+  # DeepSeek
+  deepseek:
+    api_key: "sk-DEEPSEEK_KEY"
+    base_url: "https://api.deepseek.com"
+    models:
+      deepseek-chat: {}
+      deepseek-reasoner: {}
+
+  # Qwen (Alibaba Cloud DashScope MaaS workspace)
+  qwen_maas:
+    api_key: "sk-ws-YOUR_WORKSPACE_KEY"
+    base_url: "https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    models:
+      qwen3.8-max: {}
+      qwen-image-3.0: {}
+
+# Optional: qwen-image generation override (uses the key above)
+# or set env QWEN_IMAGE_API_KEY / QWEN_IMAGE_BASE_URL
+
+# ── Misc ─────────────────────────────────────────────────────────────────
+memory:
+  memory_enabled: true
+  memory_char_limit: 2200
+  user_char_limit: 1375
