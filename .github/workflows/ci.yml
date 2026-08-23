@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    name: Syntax & YAML checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install check tools
+        run: pip install pyyaml ruff
+
+      - name: Compile all Python modules
+        run: |
+          python -m py_compile \
+            __init__.py \
+            adapter.py \
+            upload.py \
+            pairing.py \
+            qwen_image.py
+
+      - name: Validate YAML (manifest + examples)
+        run: |
+          python - <<'PY'
+          import yaml, glob
+          files = ["plugin.yaml"] + glob.glob("examples/*.yaml*")
+          for f in files:
+              with open(f, encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+              print(f"OK {f}")
+          PY
+
+      - name: Lint with ruff
+        run: ruff check adapter.py upload.py pairing.py qwen_image.py __init__.py
+        continue-on-error: true
