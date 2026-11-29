@@ -19,14 +19,18 @@ MAX API specifics (verified against live API):
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
 import re
+import secrets
+import socket
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -44,6 +48,12 @@ from gateway.platforms.base import (
 from gateway.session import SessionSource
 
 from .pairing import PairingStore
+from .security import (
+    DOWNLOAD_CHUNK,
+    MAX_DOWNLOAD_LIMIT,
+    host_allows_token,
+    validate_remote_url,
+)
 from .upload import raw_upload, _ext_to_upload_type
 
 logger = logging.getLogger(__name__)
@@ -63,6 +73,21 @@ SUPPORTED_UPDATE_TYPES = frozenset({
 })
 
 _STRIP_PREFIX_RE = re.compile(r"^max:", re.IGNORECASE)
+
+APPROVE_MAX_ATTEMPTS = 5
+APPROVE_WINDOW_SECONDS = 600
+
+# Имена файлов, которые не отправляются наружу ни при каких условиях.
+CREDENTIAL_NAMES = frozenset({
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "authorized_keys",
+    "auth.json", ".env", "credentials", "credentials.json", "secrets.json",
+    ".netrc", ".pgpass", "kubeconfig",
+})
+
+
+def _looks_like_credential(name: str) -> bool:
+    lowered = (name or "").strip().lower()
+    return lowered in CREDENTIAL_NAMES or lowered.startswith(("id_rsa.", "id_ed25519."))
 
 
 def strip_max_prefix(raw: str) -> str:
@@ -105,6 +130,11 @@ class MAXAdapter(BasePlatformAdapter):
             if isinstance(extra.get("verify_ssl"), bool)
             else os.getenv("MAX_VERIFY_SSL", "true").strip().lower() != "false"
         )
+        if not self._verify_ssl:
+            logger.warning(
+                "MAX: проверка TLS-сертификата ОТКЛЮЧЕНА (verify_ssl=false) — "
+                "допустимо только на стенде, в production запрещено",
+            )
 
     @property
     def name(self) -> str:
@@ -444,17 +474,39 @@ class MAXAdapter(BasePlatformAdapter):
     # ── Inbound media (download + cache for VLM/agent) ──────────────────
 
     async def _download_attachment(self, url: str) -> bytes:
-        """Download a MAX attachment URL (with bot token auth)."""
+        """Скачать вложение MAX.
+
+        Бот-токен уходит только на домены MAX (``MAX_TOKEN_HOSTS``):
+        URL может быть сгенерирован моделью, поэтому произвольный хост
+        не должен получать заголовок Authorization. Размер ограничен
+        ``MAX_DOWNLOAD_LIMIT``; private/loopback адреса блокируются.
+        """
         if not self._session:
             raise RuntimeError("MAX: not connected")
-        headers = self._headers()
+
+        reason = await asyncio.to_thread(validate_remote_url, url)
+        if reason:
+            raise ValueError(f"MAX: URL отклонён — {reason}")
+
+        host = (urlsplit(str(url)).hostname or "").lower()
+        headers = self._headers() if host_allows_token(host) else {}
+
         async with self._session.get(
             url,
             headers=headers,
             timeout=aiohttp.ClientTimeout(total=60),
         ) as resp:
             resp.raise_for_status()
-            return await resp.read()
+            chunks: List[bytes] = []
+            total = 0
+            async for chunk in resp.content.iter_chunked(DOWNLOAD_CHUNK):
+                total += len(chunk)
+                if total > MAX_DOWNLOAD_LIMIT:
+                    raise ValueError(
+                        f"MAX: вложение больше {MAX_DOWNLOAD_LIMIT // (1024 * 1024)} МБ"
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
 
     async def _cache_attachments(self, raw_attachments: Any) -> tuple:
         """Download inbound attachments into local cache. Returns (urls, types)."""
@@ -554,10 +606,14 @@ class MAXAdapter(BasePlatformAdapter):
             logger.warning("MAX: failed to send pairing code: %s", e)
 
     def _handle_approval_code(self, user_id: str, code: str) -> bool:
+        if not self._pairing.attempts_allowed(user_id):
+            logger.warning("MAX: превышен лимит попыток подтверждения (user=%s)", user_id)
+            return False
         pairing = self._pairing.approve(code)
         if pairing:
             self.allow_from.add(user_id)
             return True
+        self._pairing.note_attempt(user_id)
         return False
 
     def _handle_bot_commands(self, text: str, chat_id: str, user_id: str) -> str:
@@ -702,6 +758,15 @@ class MAXAdapter(BasePlatformAdapter):
         if not self._session:
             return SendResult(success=False, error="Not connected")
 
+        safe_path = self._safe_media_path(file_path)
+        if not safe_path:
+            logger.warning("MAX: отправка файла отклонена (запрещённый путь)")
+            return SendResult(
+                success=False,
+                error="Файл не разрешён к отправке: credentials или системный путь",
+            )
+        file_path = safe_path
+
         chat_id = strip_max_prefix(chat_id)
         try:
             attachment = await raw_upload(
@@ -825,6 +890,52 @@ class MAXAdapter(BasePlatformAdapter):
         return await self.send_media(chat_id, path, "image", caption or "")
 
     # ── Helpers ─────────────────────────────────────────────────────────
+
+    def _safe_media_path(self, file_path: str) -> Optional[str]:
+        """Разрешает локальный файл к отправке (защита от утечки секретов).
+
+        Использует `validate_media_delivery_path` Hermes: разрешены кэши
+        платформы и обычные файлы, запрещены `~/.ssh`, `~/.aws`, `.env`,
+        `auth.json`, `pairing/` и прочие credential-хранилища.
+        Если хелпер недоступен (другая версия Hermes) — работает локальный
+        denylist по именам секретов.
+        """
+        try:
+            from gateway.platforms.base import validate_media_delivery_path
+        except Exception:  # noqa: BLE001 — старые версии Hermes
+            validate_media_delivery_path = None  # type: ignore[assignment]
+
+        if validate_media_delivery_path is not None:
+            try:
+                allowed = validate_media_delivery_path(file_path)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("MAX: проверка пути упала: %s", exc)
+                return None
+            if not allowed:
+                return None
+            # Дополнительный слой: Hermes допускает обычные файлы, но ключи и
+            # секреты, скопированные в /tmp, отправлять нельзя.
+            if _looks_like_credential(Path(allowed).name):
+                return None
+            return allowed
+
+        try:
+            resolved = Path(os.path.expanduser(str(file_path))).resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            return None
+        if not resolved.is_file():
+            return None
+        lowered = str(resolved).lower()
+        denied = (
+            "/.ssh/", "/.aws/", "/.gnupg/", "/.hermes/auth.json",
+            "/.hermes/.env", "/.hermes/secrets", "/.hermes/pairing/",
+            "/etc/shadow", "/etc/passwd",
+        )
+        if any(marker in lowered for marker in denied) or resolved.name in {
+            "auth.json", ".env", "credentials", "id_rsa", "id_ed25519",
+        }:
+            return None
+        return str(resolved)
 
     @staticmethod
     def _extract_message_id(result: Any) -> str:

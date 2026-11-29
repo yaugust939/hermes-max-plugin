@@ -13,16 +13,18 @@ Adapted from openclaw-max-messenger pairing implementation.
 from __future__ import annotations
 
 import logging
-import random
-import string
+import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
 PAIRING_CODE_LENGTH = 6
 PAIRING_CODE_TTL = 3600  # 1 hour
+APPROVE_MAX_ATTEMPTS = 5
+APPROVE_WINDOW_SECONDS = 600
+_DIGITS = "0123456789"
 
 
 @dataclass
@@ -44,12 +46,24 @@ class PairingStore:
     def __init__(self):
         self._by_user: Dict[str, PendingPairing] = {}
         self._by_code: Dict[str, PendingPairing] = {}
+        self._attempts: Dict[str, List[float]] = {}
 
     def _generate_code(self) -> str:
         while True:
-            code = "".join(random.choices(string.digits, k=PAIRING_CODE_LENGTH))
+            # secrets: код не должен предсказываться (random — Mersenne Twister).
+            code = "".join(secrets.choice(_DIGITS) for _ in range(PAIRING_CODE_LENGTH))
             if code not in self._by_code:
                 return code
+
+    def attempts_allowed(self, user_id: str) -> bool:
+        """Не больше APPROVE_MAX_ATTEMPTS попыток ввода кода за окно."""
+        now = time.time()
+        hits = [t for t in self._attempts.get(user_id, []) if now - t < APPROVE_WINDOW_SECONDS]
+        self._attempts[user_id] = hits
+        return len(hits) < APPROVE_MAX_ATTEMPTS
+
+    def note_attempt(self, user_id: str) -> None:
+        self._attempts.setdefault(user_id, []).append(time.time())
 
     def _cleanup_expired(self) -> None:
         now = time.time()
@@ -87,7 +101,8 @@ class PairingStore:
         )
         self._by_user[user_id] = pairing
         self._by_code[code] = pairing
-        logger.info("MAX pairing: new request user=%s code=%s", user_id, code)
+        # Код в лог не пишем: лог — не место для секрета авторизации.
+        logger.info("MAX pairing: запрос от user=%s, код выдан", user_id)
         return pairing
 
     def get_by_user(self, user_id: str) -> Optional[PendingPairing]:

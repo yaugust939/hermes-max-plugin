@@ -147,7 +147,7 @@ async def raw_upload(
     if not file_token:
         raise ValueError(f"MAX API did not return upload token for type '{upload_type}'")
 
-    logger.info("MAX upload: %s uploaded, token=%s...", file_name, file_token[:20])
+    logger.info("MAX upload: %s загружен, токен вложения получен (%d симв.)", file_name, len(file_token))
 
     return {"type": upload_type, "payload": {"token": file_token}}
 

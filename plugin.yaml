@@ -1,7 +1,7 @@
 name: max-platform
 label: MAX Messenger
 kind: platform
-version: 1.1.0
+version: 1.2.0
 description: >
   MAX Messenger (max.ru) gateway adapter for Hermes Agent.
   Connects to MAX via Bot API (platform-api2.max.ru, Authorization header)

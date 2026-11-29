@@ -26,9 +26,13 @@ jobs:
           python -m py_compile \
             __init__.py \
             adapter.py \
+            security.py \
             upload.py \
             pairing.py \
             qwen_image.py
+
+      - name: Security tests (no network, no token)
+        run: python -m unittest discover -s tests -v
 
       - name: Validate YAML (manifest + examples)
         run: |
