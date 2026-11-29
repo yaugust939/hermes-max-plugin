@@ -158,7 +158,23 @@ class MAXAdapter(BasePlatformAdapter):
                             method, path, resp.status, text[:300],
                         )
                         resp.raise_for_status()
-                    return json.loads(text) if text else None
+                    data = json.loads(text) if text else None
+                    # С ноября 2026 MAX возвращает HTTP 200 + {"success": false,
+                    # "code": "...", "message": "..."} для части методов
+                    # (PUT /messages, POST /subscriptions, /chats/{id}/actions).
+                    # Без этой проверки ошибка выглядела как успех.
+                    if isinstance(data, dict) and data.get("success") is False:
+                        code = str(data.get("code") or "")
+                        message = str(data.get("message") or "unknown error")
+                        logger.error(
+                            "MAX API rejected: %s %s -> %s %s",
+                            method, path, code, message,
+                        )
+                        raise RuntimeError(
+                            f"MAX API {code}: {message}" if code
+                            else f"MAX API error: {message}"
+                        )
+                    return data
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 if attempt >= 2:
                     raise

@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 MAX_API_BASE = "https://platform-api2.max.ru"
 
+# MAX отклоняет загрузку, если имя файла длиннее 200 символов (ограничение
+# введено в ноябре 2026, см. docs-api/use-cases/sending-messages/media).
+MAX_FILENAME_LIMIT = 200
+
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".heic"}
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".webm", ".mkv"}
 AUDIO_EXTS = {".mp3", ".ogg", ".wav", ".m4a", ".opus", ".flac"}
@@ -47,6 +51,43 @@ def _ext_to_upload_type(ext: str) -> str:
     if ext in AUDIO_EXTS:
         return "audio"
     return "file"
+
+
+def safe_filename(name: str) -> str:
+    """Укорачивает имя файла до лимита MAX (200 символов), сохраняя расширение."""
+    name = (name or "file").strip() or "file"
+    if len(name) <= MAX_FILENAME_LIMIT:
+        return name
+    suffix = Path(name).suffix
+    keep = MAX_FILENAME_LIMIT - len(suffix)
+    if keep <= 0:
+        return name[:MAX_FILENAME_LIMIT]
+    return f"{name[:keep]}{suffix}"
+
+
+def extract_upload_token(payload: dict) -> str:
+    """Достаёт токен вложения из ответа MAX.
+
+    Форматы ответа различаются по типу:
+    - audio/video: ``{"url": ..., "token": "..."}``
+    - file: ``{"fileId": ..., "token": "..."}``
+    - image: ``{"photos": {"photoIds": {"token": "..."}}}``
+    """
+    if not isinstance(payload, dict):
+        return ""
+    token = payload.get("token")
+    if token:
+        return str(token)
+    photos = payload.get("photos")
+    if isinstance(photos, dict):
+        photo_ids = photos.get("photoIds")
+        if isinstance(photo_ids, dict):
+            if photo_ids.get("token"):
+                return str(photo_ids["token"])
+            for value in photo_ids.values():
+                if isinstance(value, dict) and value.get("token"):
+                    return str(value["token"])
+    return ""
 
 
 async def raw_upload(
@@ -84,13 +125,14 @@ async def raw_upload(
     if not upload_url:
         raise ValueError(f"MAX API did not return upload URL for type '{upload_type}'")
 
-    file_token = info.get("token", "")
+    file_token = extract_upload_token(info)
+    file_name = safe_filename(path.name)
 
     with open(file_path, "rb") as f:
         file_data = f.read()
 
     form = aiohttp.FormData()
-    form.add_field("data", file_data, filename=path.name)
+    form.add_field("data", file_data, filename=file_name)
 
     async with session.post(upload_url, data=form) as resp:
         resp.raise_for_status()
@@ -100,12 +142,12 @@ async def raw_upload(
             upload_result = {}
 
     if not file_token:
-        file_token = upload_result.get("token", "")
+        file_token = extract_upload_token(upload_result)
 
     if not file_token:
         raise ValueError(f"MAX API did not return upload token for type '{upload_type}'")
 
-    logger.info("MAX upload: %s uploaded, token=%s...", path.name, file_token[:20])
+    logger.info("MAX upload: %s uploaded, token=%s...", file_name, file_token[:20])
 
     return {"type": upload_type, "payload": {"token": file_token}}
 
@@ -126,7 +168,6 @@ async def upload_and_send_media(
         return "", str(e)
 
     body: dict = {
-        "chat_id": chat_id,
         "text": caption or Path(file_path).name,
         "attachments": [attachment],
     }
@@ -135,6 +176,7 @@ async def upload_and_send_media(
 
     async with session.post(
         f"{MAX_API_BASE}/messages",
+        params={"chat_id": chat_id},
         json=body,
         headers=headers,
     ) as resp:

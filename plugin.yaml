@@ -1,13 +1,14 @@
 name: max-platform
 label: MAX Messenger
 kind: platform
-version: 1.0.0
+version: 1.1.0
 description: >
   MAX Messenger (max.ru) gateway adapter for Hermes Agent.
-  Connects to MAX via Bot API — long-polling for inbound messages,
-  REST API for outbound delivery. Supports text, images, video,
-  audio, files, pairing flow, and group chats.
+  Connects to MAX via Bot API (platform-api2.max.ru, Authorization header)
+  — long-polling for inbound messages, REST API for outbound delivery.
+  Supports text, images, video, audio, files, pairing flow, and group chats.
   Zero pip dependencies (uses aiohttp, already bundled in Hermes).
+  Verified against Hermes Agent 0.19.0 and MAX Bot API changelog of November 2026.
 author: AI Artel OS
 requires_env:
   - name: MAX_BOT_TOKEN
